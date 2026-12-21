@@ -1,3 +1,12 @@
+# mommy-points project
+# macOS Finder metadata
+.DS_Store
+
+# Frontend (ui/ — JS framework TBD, likely Vue)
+node_modules/
+ui/node_modules/
+ui/dist/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

@@ -1,0 +1,36 @@
+# Local development infrastructure for mommy-points.
+#
+# Run Postgres and Mailpit (a fake SMTP server with a web UI) in Docker while
+# the Django app itself runs on the host via `src/manage.py runserver`, pointing
+# at these services over 127.0.0.1. See .env.example for the matching settings.
+#
+#   docker compose up -d
+#
+# Mailpit web UI:  http://127.0.0.1:8025
+# SMTP (Mailpit):  127.0.0.1:1025  (no auth, plaintext)
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DJANGO_DB_NAME:-mommy_points}
+      POSTGRES_USER: ${DJANGO_DB_USER:-mommy_points}
+      POSTGRES_PASSWORD: ${DJANGO_DB_PASSWORD:-mommy_points}
+    ports:
+      - "${DJANGO_DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DJANGO_DB_USER:-mommy_points} -d ${DJANGO_DB_NAME:-mommy_points}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "${EMAIL_PORT:-1025}:1025"   # SMTP
+      - "${MAILPIT_HTTP_PORT:-8025}:8025"  # web UI
+
+volumes:
+  db-data:

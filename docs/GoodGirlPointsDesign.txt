@@ -1,0 +1,329 @@
+Design Requirements for Good Puppy Replacement
+
+1. Will Run on Docker Containers
+
+
+2. DB layer which will be simple ish. We'll need an accounts table (username, user id, salted password, email for reset password, points), with accounts linking to which family they are in.
+There will be a stores table where each family is linked to a set of items, descriptions and costs. Then there will be
+a ledger table which links a user to an event history. Event history will grow.
+
+Basic Schemas
+
+accounts (MISSING is an ADMIN account who would be outside of the system. Admin would have little visibility into )
+
+userId - UUID (string)
+displayName - string (escaped) (this is the display name)
+password - string (this is salted and hashed)
+email - string
+createdAt - timestamp
+updatedAt - timestamp
+
+UNIQUE on userId
+email is an enforced unique field
+password is salted on email + createdAt timestamp then hashed
+
+membership
+
+userId - UUID (string) - foreign key from accts
+familyId - UUID (string)
+role - ["giver", "receiver"]
+displayRole - OPTIONAL string (string is escaped to prevent SQL or JS injection) - This is the role the user sees, like "Puppy" or "Momma"
+displayCurrency - OPTIONAL string (escaped) - The name of the currency which displays for the user
+createdAt - timestamp
+updatedAt - timestamp
+
+UNIQUE ON userId, familyId
+optional fields default to family / system defaults (defined below)
+
+family
+
+familyId - UUID (string)
+familyName - string (escaped)
+defaultGiverName - string (escaped)
+defaultReceiverName - string (escaped)
+defaultCurrencyName - string (escaped)
+createdAt - timestamp
+updatedAt - timestamp
+
+--
+
+ledger (The ledger will also track shop purchases. Its a negative point event essentially, in this case givenBy might need a special value)
+
+id - BIGINT
+value - BIGINT
+reason - string (escaped)
+givenBy - UUID (userId)
+givenTo - UUID (userId)
+timestamp - timestamp
+
+--
+
+shop (For simplicity sake I think shop makes sense per family... this might need some product analysis)
+
+id - BIGINT
+familyId - UUID FOREIGN KEY from family
+item - string (escaped)
+cost - INT (min=1)
+description - string (escaped)
+createdAt - timestamp
+updatedAt - timestamp
+
+
+---
+REVISED
+
+
+Schemas
+
+family
+
+familyId            - UUID, PRIMARY KEY
+familyName          - string, required, max 100
+defaultGiverName    - string, required, max 50 (default "Giver")
+defaultReceiverName - string, required, max 50 (default "Receiver")
+defaultCurrencyName - string, required, max 50 (default "Points")
+createdAt           - timestamp with time zone
+updatedAt           - timestamp with time zone
+
+accounts
+
+userId          - UUID, PRIMARY KEY
+displayName     - string, required, max 50
+email           - string, required, max 254, case-insensitive
+passwordHash    - string, argon2id output (the random salt is stored inside it)
+isAdmin         - boolean, default false
+emailVerifiedAt - timestamp, nullable
+deletedAt       - timestamp, nullable (soft delete)
+createdAt       - timestamp with time zone
+updatedAt       - timestamp with time zone
+
+UNIQUE on email, among accounts that aren't deleted
+
+Admins have no membership row, so they sit outside every family. What admins are allowed to see is still an open question.
+
+membership
+
+userId          - UUID, FK → accounts
+familyId        - UUID, FK → family
+role            - enum ["giver", "receiver"]
+displayRole     - string, nullable, max 50; falls back to the family default
+displayCurrency - string, nullable, max 50; falls back to the family default
+balance         - BIGINT, default 0, must be >= 0 (a cached total; see notes)
+createdAt       - timestamp with time zone
+updatedAt       - timestamp with time zone
+
+PRIMARY KEY (userId, familyId)
+UNIQUE (userId): the one-family rule. Drop this to allow several families.
+
+shopItem
+
+id          - BIGINT, PRIMARY KEY
+familyId    - UUID, FK → family
+name        - string, required, max 100
+description - string, max 1000
+cost        - INT, >= 1
+archivedAt  - timestamp, nullable; archive items, never delete them
+createdAt   - timestamp with time zone
+updatedAt   - timestamp with time zone
+
+UNIQUE (id, familyId), so ledger rows can require an item from the same family
+
+ledger (append-only: no updates or deletes, ever)
+
+id                 - BIGINT, PRIMARY KEY
+familyId           - UUID
+userId             - UUID; whose balance changes
+actorId            - UUID; who did it (the giver for an award, the buyer for a purchase)
+type               - enum ["award", "purchase", "adjustment", "reversal", "punishment"]
+value              - BIGINT, never 0
+reason             - string, nullable, max 500
+shopItemId         - BIGINT, nullable
+itemNameAtPurchase - string, nullable; snapshot taken at purchase time
+reversesId         - BIGINT, nullable, FK → ledger.id, UNIQUE (a row can be reversed only once)
+idempotencyKey     - UUID, required
+createdAt          - timestamp with time zone
+
+FK (userId, familyId)     → membership   both people must be in this family
+FK (actorId, familyId)    → membership
+FK (shopItemId, familyId) → shopItem     the item must belong to this family
+UNIQUE (actorId, idempotencyKey)
+
+Rules for each type:
+award      → value > 0, no shop item
+punishment -> value < 0, no shop item (availability dependent on family settings)
+purchase   → value < 0, actorId = userId, shop item and item name both required
+adjustment → no shop item
+reversal   → reversesId required
+
+INDEX (familyId, userId, createdAt): a user's history
+INDEX (familyId, createdAt): the family activity feed
+
+passwordResetToken
+
+tokenHash - PRIMARY KEY; SHA-256 of a random token (the raw token is never stored)
+userId    - UUID, FK → accounts
+expiresAt - timestamp
+usedAt    - timestamp, nullable
+createdAt - timestamp with time zone
+
+---
+
+
+Data-access notes
+
+Scope every query by family
+- Take familyId from the logged-in user's membership row, never from the request.
+- This is the most likely security bug: one family reading or changing another family's data by changing an id in a request.
+
+Keep the balance in step with the ledger
+- membership.balance is a cache. It may only change when a ledger row is inserted, in the same transaction.
+- Do this with a database trigger on ledger insert, or with one data-access function that every ledger write goes through.
+- Nothing else may update balance directly.
+- Run a periodic check that compares balance to SUM(ledger.value) for each user, so any drift shows up.
+
+Overspending is handled by the database
+- The balance update locks the member's row, and the balance >= 0 rule rejects an overdraft.
+- Two purchases at the same moment run one after the other, and the second fails cleanly. No manual locking is needed.
+- Turn that error into a friendly "not enough points" message.
+
+Purchase flow, in one transaction
+1. Load the item and check that it isn't archived and belongs to the user's family.
+2. Compare its cost with the price the client showed the user. If the price changed, stop and ask the user to confirm.
+3. Insert the ledger row with value = -cost and the item name copied into itemNameAtPurchase.
+
+Idempotency
+- The client generates a fresh key for each user action, not for each network attempt. A retried request then reuses the same key.
+- If a write hits the unique rule on (actorId, idempotencyKey), return the existing row instead of an error, after checking that the request is the same one.
+
+Rules the app must enforce
+- For awards, the actor must be a giver.
+- Product decision: can a giver award points to themselves? - NO
+- A reversal must use the negative of the original row's value, apply to the same user, and never reverse another reversal.
+- Reversing an award whose points were already spent will hit the balance >= 0 rule. Decide what should happen then.
+
+Passwords and reset tokens
+- Use argon2id from a standard library. On login, re-hash if the stored hash uses outdated settings.
+- Give the same error for a wrong email and a wrong password.
+- The password reset endpoint should respond the same way whether or not the email exists, and should be rate-limited.
+- When a reset token is used, mark it used and invalidate the user's other outstanding reset tokens.
+
+Text handling
+- Store text as typed, with no escaping on the way in.
+- Use parameterized queries everywhere, which is what prevents SQL injection.
+- Escape when displaying, which is what prevents XSS.
+- Check length limits in the app as well as in the database, so users get readable errors.
+
+Display names
+- Work out the role name as: the member's own displayRole, else the family default for their role.
+- Work out the currency name as: the member's own displayCurrency, else the family default.
+- Do this in one shared query or view so every screen shows the same names.
+
+Soft-deleted accounts
+- Filter out deletedAt accounts at login and lookup.
+- Scrub personal data when an account is deleted.
+- Ledger history keeps its rows, so a hard delete is blocked by the foreign keys, which is intended.
+
+Later changes this design supports
+- Multiple families per user: drop UNIQUE (userId) on membership. The balance and the ledger are already per family.
+- Leaving or moving families: membership rows with ledger history can't be deleted, so add leftAt to membership and keep the one-family rule only for active memberships.
+- Admin corrections: admins have no membership row, so they can't be a ledger actor yet. That needs a separate actor column or a system actor.
+
+If you move off Postgres, these parts depend on Postgres or behave differently elsewhere:
+- case-insensitive email (citext, or a unique index on lower(email));
+- "unique among accounts that aren't deleted" (a partial unique index);
+- the balance trigger;
+- the type-rules CHECK;
+- the enums;
+- the claim that the balance update locks the row and serializes purchases.
+
+2. Backend / Data Access Layer will be written in Python / Django.
+3. Frontend in something like Vue. Goal is a responsive design that works mobile first.
+
+Plan of Attack
+
+It makes sense I think to plan this out in vertical slices, albeit with the database being constructed first
+
+1. Create basic infrastructure. This includes git repo, some docker files to bring up the database, scripts to create a new data base/refresh.
+This will have the basic model classes.
+
+
+
+2. Features are going to be worked on as verticals bubbling up from the DB, so the backend will work first for a feature, then the front end
+
+The following feature verticals are identified (and will be expanded as worked on)
+Goal with the designs will be to preserve later flexibility for multiple families or blended roles. 
+
+v1. Accounts (Basic)
+
+	- Covers the basic creation of an account.
+	- Account is created in one of two ways
+		1. Account starts a new family
+		2. Account joins existing family from referral link
+	- User provides display name, email, password and their role (giver/receiver) Email is dispatched to confirm email
+	- Ability to ask for a password reset
+	- Ability to delete account
+	- Ability to generate referral link
+	- Ability to change display name
+	- Ability to change role NOTE: This is a permission that will later be made optional by a giver on the account. 
+	
+	Note: The referral link might have the role baked in. So I can invite someone specifically as a receiver.
+	
+v2. Ledger (Basic)
+	
+	- Givers in a family should be able to give / take away points from each receiver and have it stored. in respective ledgers
+	- Receivers should be able to see the points they have received and why
+	- A job is written which will periodically check for drift between the ledger table and the sums table
+	- Givers have the ability to do a reversal incase of something like double input
+	- Both givers and receivers can export the ledger. Receivers can export their ledger to CSV/XLSX, Givers can export ledger per receiver
+	or do a bulk export with one receiver per tab XLSX only.
+	
+
+	Advanced ideas: Bulk add in UI, import from CSV/XLSX user is generated a blank format that they can input things into and do a bulk import
+	
+v3. Shop
+
+	- Givers have the ability to create / remove / edit shop items including name, description and cost
+	- Shop will display on the dashboard of a receiver. By default only items that they can actually afford are visible
+	- In addition maybe we make visible the one or two items they are closest to with how much they have to save
+	- Receivers will be able to redeem points for gifts.
+
+	
+	Advanced Ideas: Time gated discounts ?, A way to track new redemptions so givers know what they must do. 
+
+v4. Family Customisation (available to Givers in the family)
+
+	Provides basic customisation options
+		
+		- Change family name
+		- Change Role names for each member of family
+		- Currency name for each member of the family
+
+	
+
+v5. Admin Stuff
+
+	- An admin dashboard where the server admin can do some admin tasks. They will not be able to see any specific data but can
+		1. Monitor DB sizing and notify users of an impending compaction
+		2. compact the db if necessary.
+		3. Reset a user's password
+		
+	
+	
+	
+ADDITIONAL INFRA NEEDED
+
+- Email provider. This should be cheap or free to run. Since we are going with self hosting maybe it can be configurable  - A transactional email provider such as Amazon SES, Postmark, Resend or Mailgun is the usual choice. Most have a free or very cheap tier that easily covers password reset emails for a family app. Check current limits, since they change. All of them accept plain SMTP, so the code above works unchanged.
+- 	For local development, add a Mailpit container to your Docker Compose file.
+	It accepts SMTP on port 1025 and shows every email in a web page, so nothing real gets sent while you test.
+
+	Put the SMTP host, port and credentials in environment variables.
+	The same code can then send to Mailpit in development and to the provider in production.
+	
+	^ This way the user will need to configure something. Goal will be to support more providers but for now we'll start with Postmark
+	(a free tier key should be able to handle most deploys and certasinly my needs)
+		
+		Thought: the ADMIN account could perhaps do password reset manually like in Jellyfin
+
+		
+UX: The initial verticvals will focus mostly on a perfunctory UX with out a lot of theming. Theen there will be a round of updates and
+upgrades that solely focus on theming. This might require some art and assets and time so won't be high priority for a minute
