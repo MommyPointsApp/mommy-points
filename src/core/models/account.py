@@ -41,6 +41,12 @@ class AccountManager(BaseUserManager):
         return account
 
     @staticmethod
+    def normalize_email(email: str | None) -> str | None:
+        if not email:
+            return email
+        return email.lower()
+
+    @staticmethod
     def _normalize_extra_fields(extra_fields: dict) -> tuple[str, bool, dict]:
         """Pull the camelCase model fields out of caller-supplied kwargs.
 
@@ -51,6 +57,7 @@ class AccountManager(BaseUserManager):
         display_name = extra_fields.get("display_name")
         if display_name is None:
             display_name = extra_fields.pop("displayName", None)
+        extra_fields.pop("display_name", None)
         is_admin = extra_fields.get("is_admin", False)
         extra_fields.pop("isAdmin", None)
         return display_name, is_admin, extra_fields

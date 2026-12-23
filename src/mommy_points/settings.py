@@ -120,6 +120,7 @@ AUTH_USER_MODEL = "core.Account"
 # REST framework
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
+        "core.auth.authentication.AuthTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
@@ -156,6 +157,10 @@ EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", False)
 EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", False)
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "no-reply@localhost")
+
+# Base URL of the single-page frontend, used to build email links
+# (confirmation, password reset). The frontend reads the token from the URL.
+FRONTEND_BASE_URL = env("FRONTEND_BASE_URL", "http://localhost:5173")
 
 # auth.E003 expects USERNAME_FIELD to be field-level unique, but Account uses a
 # partial unique constraint on email (unique only while deletedAt IS NULL) so a

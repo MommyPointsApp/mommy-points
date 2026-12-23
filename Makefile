@@ -10,7 +10,7 @@
 PYBIN := .venv/bin/python
 MANAGE := src/manage.py
 
-.PHONY: help setup env db refresh run check shell
+.PHONY: help setup env db refresh run check shell test
 
 help:
 	@echo "Targets:"
@@ -21,6 +21,7 @@ help:
 	@echo "  run      start the Django dev server"
 	@echo "  check    run Django system checks"
 	@echo "  shell    open a Django shell"
+	@echo "  test     run the pytest suite"
 
 setup: env db
 
@@ -42,6 +43,9 @@ run:
 
 check:
 	$(PYBIN) $(MANAGE) check
+
+test:
+	$(PYBIN) -m pytest
 
 shell:
 	$(PYBIN) $(MANAGE) shell

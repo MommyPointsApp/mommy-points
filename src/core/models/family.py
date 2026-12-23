@@ -10,9 +10,9 @@ class Family(TimestampedModel):
 
     familyId = models.UUIDField(primary_key=True, default=uuid.uuid4)
     familyName = models.CharField(max_length=100)
-    defaultGiverName = models.CharField(max_length=50, default="Giver")
-    defaultReceiverName = models.CharField(max_length=50, default="Receiver")
-    defaultCurrencyName = models.CharField(max_length=50, default="Points")
+    defaultGiverName = models.CharField(max_length=50, default="Momma")
+    defaultReceiverName = models.CharField(max_length=50, default="Pup")
+    defaultCurrencyName = models.CharField(max_length=50, default="Puppy Points")
 
     class Meta:
         verbose_name = "family"
