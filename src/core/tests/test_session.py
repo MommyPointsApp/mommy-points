@@ -1,5 +1,3 @@
-from datetime import timedelta
-
 import pytest
 from django.utils import timezone
 
@@ -48,6 +46,16 @@ def test_login_revokes_previous_active_token():
 # --- login rejections -------------------------------------------------------
 
 
+def test_login_is_case_insensitive():
+    account = _verified_account()
+
+    result_account, raw = login_user("Mom@Example.COM", "s3cret-pass")
+
+    assert result_account == account
+    assert raw
+    assert AuthToken.objects.filter(userId=account, revokedAt__isnull=True).count() == 1
+
+
 def test_login_rejects_wrong_password():
     account = _verified_account()
 
@@ -69,7 +77,7 @@ def test_login_rejects_deleted_account():
     account.deletedAt = timezone.now()
     account.save(update_fields=["deletedAt"])
 
-    with pytest.raises(ValueError, match="no longer active"):
+    with pytest.raises(ValueError, match="Invalid credentials"):
         login_user(account.email, "s3cret-pass")
 
 
@@ -91,3 +99,34 @@ def test_logout_is_safe_with_no_active_token():
     logout_user(account)
 
     assert AuthToken.objects.filter(userId=account).count() == 0
+
+
+# --- concurrency ------------------------------------------------------------
+
+
+def test_concurrent_logins_do_not_collide(transactional_db):
+    import threading
+
+    account = _verified_account()
+    account_pk = account.pk
+
+    errors: dict[str, BaseException] = {}
+    barrier = threading.Barrier(2)
+
+    def worker(key: str) -> None:
+        try:
+            barrier.wait()
+            login_user(account.email, "s3cret-pass")
+        except BaseException as exc:  # noqa: BLE001
+            errors[key] = exc
+
+    threads = [threading.Thread(target=worker, args=(k,)) for k in ("a", "b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert not errors, {k: repr(v) for k, v in errors.items()}
+    assert AuthToken.objects.filter(userId=account, revokedAt__isnull=True).count() == 1
+
+    Account.objects.filter(pk=account_pk).delete()

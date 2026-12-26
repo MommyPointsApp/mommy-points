@@ -1,12 +1,10 @@
 import { reactive } from "vue";
 import {
+  confirmEmail as apiConfirmEmail,
   fetchMe,
-  getToken,
   login as apiLogin,
   logout as apiLogout,
   register as apiRegister,
-  setToken,
-  clearToken,
 } from "./api.js";
 
 const state = reactive({
@@ -16,11 +14,9 @@ const state = reactive({
 
 export function useAuth() {
   async function loadSession() {
-    if (!getToken()) return;
     try {
       state.user = await fetchMe();
     } catch {
-      clearToken();
       state.user = null;
     }
   }
@@ -31,20 +27,22 @@ export function useAuth() {
   }
 
   async function login(payload) {
-    const data = await apiLogin(payload);
-    setToken(data.token);
-    state.user = { ...data, token: undefined };
-    return state.user;
+    const user = await apiLogin(payload);
+    state.user = user;
+    return user;
   }
 
   async function logout() {
     try {
       await apiLogout();
     } finally {
-      clearToken();
       state.user = null;
     }
   }
 
-  return { state, loadSession, register, login, logout };
+  async function confirmEmail(token) {
+    return apiConfirmEmail(token);
+  }
+
+  return { state, loadSession, register, login, logout, confirmEmail };
 }

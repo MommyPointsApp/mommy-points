@@ -23,6 +23,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# Debug is fail-closed by default in settings (off unless explicitly enabled);
+# the local dev stack turns it on for convenience.
+export DJANGO_DEBUG=true
+
 PYBIN=".venv/bin/python"
 MANAGE="src/manage.py"
 UI_DIR="ui"

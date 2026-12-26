@@ -1,14 +1,41 @@
 <script setup>
-import { onMounted, reactive } from "vue";
+import { onMounted, reactive, ref } from "vue";
 import { useAuth } from "./store.js";
 
-const { state, loadSession, login, register, logout } = useAuth();
+const { state, loadSession, login, register, logout, confirmEmail } = useAuth();
 
 const mode = reactive({ value: "login" });
 const form = reactive({ email: "", displayName: "", password: "" });
 const error = reactive({ value: "" });
+const confirming = ref(false);
+const confirmResult = ref("");
 
-onMounted(loadSession);
+onMounted(async () => {
+  await processConfirmationToken();
+  await loadSession();
+});
+
+async function processConfirmationToken() {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("token");
+  if (!token) return;
+
+  confirming.value = true;
+  confirmResult.value = "";
+  try {
+    await confirmEmail(token);
+    confirmResult.value = "Email confirmed. You can now log in.";
+    mode.value = "login";
+  } catch (e) {
+    confirmResult.value = e.message || "Could not confirm email.";
+  } finally {
+    confirming.value = false;
+    params.delete("token");
+    const query = params.toString();
+    const cleanUrl = window.location.pathname + (query ? `?${query}` : "");
+    window.history.replaceState({}, "", cleanUrl);
+  }
+}
 
 async function submit() {
   error.value = "";
@@ -37,6 +64,9 @@ function switchMode(next) {
 <template>
   <main class="auth">
     <h1>Mommy Points</h1>
+
+    <p v-if="confirming" class="pending">Confirming your email…</p>
+    <p v-else-if="confirmResult" class="confirmed">{{ confirmResult }}</p>
 
     <section v-if="state.user" class="account">
       <p>Signed in as {{ state.user.displayName }}</p>
@@ -100,6 +130,14 @@ body {
 }
 .error {
   color: #b00020;
+  font-size: 0.85rem;
+}
+.pending {
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+.confirmed {
+  color: #0a7d2c;
   font-size: 0.85rem;
 }
 .switch button {

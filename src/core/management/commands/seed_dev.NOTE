@@ -1,0 +1,28 @@
+seed_dev — DEVELOPMENT ONLY
+
+This command WIPEs every application table (see _WIPES in seed_dev.py) and then
+re-seeds a single family with two email-verified accounts:
+
+    momma@test.com / momma1234   (giver)
+    pup@test.com   / pup1234     (receiver)
+
+Running it against a production database would destroy all user data and create
+accounts with known, public passwords.
+
+Current status: no runtime guard.
+    The command performs no environment check, so `manage.py seed_dev` can be run
+    in any environment. Today it is only invoked from scripts/dev.sh, which
+    operates on the local Docker Postgres. This is acceptable for local
+    development but is a latent footgun if the command is ever wired into a
+    production deploy, CI job, or made discoverable by an operator.
+
+Intended guard (deferred):
+    Add a fail-closed check at the start of handle(), e.g.:
+
+        from django.conf import settings
+        if settings.DJANGO_DEBUG is False and os.environ.get("ALLOW_SEED_DEV") != "1":
+            self.stderr.write(self.style.ERROR("refusing to run seed_dev outside DEBUG"))
+            sys.exit(1)
+
+    or restrict the command to DEBUG via a system check. Revisit before any
+    production or shared-environment deployment.

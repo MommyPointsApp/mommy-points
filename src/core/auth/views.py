@@ -1,5 +1,8 @@
+from django.conf import settings
+from django.middleware.csrf import get_token
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
 
 from core.auth.serializers import (
     AccountSerializer,
@@ -7,6 +10,40 @@ from core.auth.serializers import (
     LoginSerializer,
     RegistrationSerializer,
 )
+
+
+def _cookie_kwargs() -> dict:
+    return {
+        "secure": settings.AUTH_COOKIE_SECURE,
+        "httponly": True,
+        "samesite": settings.AUTH_COOKIE_SAMESITE,
+    }
+
+
+def _set_auth_cookie(response, raw_token: str, max_age: int) -> None:
+    kwargs = _cookie_kwargs()
+    kwargs["value"] = raw_token
+    kwargs["max_age"] = max_age
+    response.set_cookie(settings.AUTH_COOKIE_NAME, path="/", **kwargs)
+
+
+def _clear_auth_cookie(response) -> None:
+    kwargs = _cookie_kwargs()
+    kwargs["max_age"] = 0
+    response.set_cookie(settings.AUTH_COOKIE_NAME, "", path="/", **kwargs)
+
+
+def _set_csrf_cookie(response, request) -> None:
+    token = get_token(request)
+    response.set_cookie(
+        "csrftoken",
+        token,
+        max_age=settings.AUTH_COOKIE_MAX_AGE,
+        path="/",
+        secure=settings.AUTH_COOKIE_SECURE,
+        httponly=False,
+        samesite=settings.AUTH_COOKIE_SAMESITE,
+    )
 
 
 class RegisterView(generics.CreateAPIView):
@@ -20,26 +57,26 @@ class RegisterView(generics.CreateAPIView):
         serializer.is_valid(raise_exception=True)
         account = self._register(serializer.validated_data)
         data = AccountSerializer(account).data
-        return generics.get_response(data, status=status.HTTP_201_CREATED)
+        return Response(data, status=status.HTTP_201_CREATED)
 
     @staticmethod
     def _register(data):
-        from core.auth.services.registration import (
-            issue_confirmation_token,
-            register_account,
-        )
+        from core.auth.services.registration import complete_registration
 
-        account = register_account(
+        return complete_registration(
             email=data["email"],
             password=data["password"],
             display_name=data["displayName"],
         )
-        issue_confirmation_token(account)
-        return account
 
 
 class LoginView(generics.GenericAPIView):
-    """Authenticate and return a session token. Requires a verified email."""
+    """Authenticate and issue a session cookie. Requires a verified email.
+
+    The raw token is delivered in an httpOnly/Secure/SameSite cookie rather
+    than the JSON body, so page scripts cannot read it. A CSRF token is also
+    issued for the cookie-authenticated requests that follow.
+    """
 
     serializer_class = LoginSerializer
     permission_classes = [AllowAny]
@@ -49,13 +86,21 @@ class LoginView(generics.GenericAPIView):
         serializer.is_valid(raise_exception=True)
         from core.auth.services.session import login_user
 
-        account, raw = login_user(
-            serializer.validated_data["email"],
-            serializer.validated_data["password"],
-        )
+        try:
+            account, raw = login_user(
+                serializer.validated_data["email"],
+                serializer.validated_data["password"],
+            )
+        except ValueError:
+            return Response(
+                {"detail": "Invalid credentials."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
         data = AccountSerializer(account).data
-        data["token"] = raw
-        return generics.get_response(data, status=status.HTTP_200_OK)
+        response = Response(data, status=status.HTTP_200_OK)
+        _set_auth_cookie(response, raw, settings.AUTH_COOKIE_MAX_AGE)
+        _set_csrf_cookie(response, request)
+        return response
 
 
 class ConfirmEmailView(generics.GenericAPIView):
@@ -69,13 +114,19 @@ class ConfirmEmailView(generics.GenericAPIView):
         serializer.is_valid(raise_exception=True)
         from core.auth.services.confirmation import confirm_email
 
-        account = confirm_email(serializer.validated_data["token"])
+        try:
+            account = confirm_email(serializer.validated_data["token"])
+        except ValueError:
+            return Response(
+                {"detail": "Invalid or expired confirmation token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         data = AccountSerializer(account).data
-        return generics.get_response(data, status=status.HTTP_200_OK)
+        return Response(data, status=status.HTTP_200_OK)
 
 
 class LogoutView(generics.GenericAPIView):
-    """Revoke the caller's active session token(s)."""
+    """Revoke the caller's active session token(s) and clear the cookie."""
 
     permission_classes = [IsAuthenticated]
 
@@ -83,7 +134,9 @@ class LogoutView(generics.GenericAPIView):
         from core.auth.services.session import logout_user
 
         logout_user(request.user)
-        return generics.get_response({"message": "Logged out."}, status=status.HTTP_200_OK)
+        response = Response({"message": "Logged out."}, status=status.HTTP_200_OK)
+        _clear_auth_cookie(response)
+        return response
 
 
 class MeView(generics.RetrieveAPIView):

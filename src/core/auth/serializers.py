@@ -20,13 +20,27 @@ class AccountSerializer(serializers.ModelSerializer):
 class RegistrationSerializer(serializers.Serializer):
     email = serializers.EmailField()
     displayName = serializers.CharField(max_length=50)
-    password = serializers.CharField(write_only=True, validators=[validate_password])
+    password = serializers.CharField(write_only=True)
 
     def validate_email(self, value):
         normalized = Account.objects.normalize_email(value)
-        if Account.objects.filter(email__iexact=normalized, deletedAt__isnull=True).exists():
+        if Account.objects.filter(
+            email__iexact=normalized,
+            deletedAt__isnull=True,
+            emailVerifiedAt__isnull=False,
+        ).exists():
             raise serializers.ValidationError("An account with that email already exists.")
         return normalized
+
+    def validate_password(self, value):
+        validate_password(
+            value,
+            user=Account(
+                email=self.initial_data.get("email"),
+                displayName=self.initial_data.get("displayName"),
+            ),
+        )
+        return value
 
 
 class LoginSerializer(serializers.Serializer):

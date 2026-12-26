@@ -3,7 +3,6 @@
 import secrets
 from datetime import timedelta
 
-from django.contrib.auth import authenticate
 from django.db import transaction
 from django.utils import timezone
 
@@ -19,14 +18,18 @@ def login_user(email: str, password: str) -> tuple[Account, str]:
     Fails if credentials are wrong or the email is not yet confirmed. A new
     session token is issued and any previously active token is revoked, so each
     device holds a single valid token.
+
+    The lookup filters on active accounts only and checks the password
+    explicitly, so a soft-deleted account sharing an email can never be
+    authenticated and a duplicate row cannot raise ``MultipleObjectsReturned``.
     """
 
-    account = authenticate(username=email, password=password)
-    if account is None:
+    account = Account.objects.filter(
+        email__iexact=Account.objects.normalize_email(email),
+        deletedAt__isnull=True,
+    ).first()
+    if account is None or not account.check_password(password):
         raise ValueError("Invalid credentials.")
-
-    if account.deletedAt is not None:
-        raise ValueError("Account is no longer active.")
 
     if account.emailVerifiedAt is None:
         raise ValueError("Email not confirmed.")
@@ -45,6 +48,8 @@ def logout_user(account: Account) -> None:
 
 @transaction.atomic
 def _issue_session_token(account: Account) -> str:
+    Account.objects.select_for_update().get(pk=account.pk)
+
     AuthToken.objects.filter(
         userId=account, revokedAt__isnull=True
     ).update(revokedAt=timezone.now())
