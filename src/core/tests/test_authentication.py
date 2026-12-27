@@ -1,10 +1,13 @@
+import re
+
 import pytest
+from django.core import mail
 from rest_framework.test import APIClient
 
 from core.auth.services.confirmation import confirm_email
 from core.auth.services.registration import issue_confirmation_token
 from core.auth.services.session import login_user
-from core.models import Account
+from core.models import Account, AuthToken
 
 pytestmark = [pytest.mark.django_db]
 
@@ -135,3 +138,87 @@ def test_bearer_request_does_not_require_csrf():
 
     assert response.status_code == 200
     assert response.data["message"] == "Logged out."
+
+
+# --- logout-all -------------------------------------------------------------
+
+
+def test_logout_all_revokes_every_active_session():
+    account = _verified_account()
+    first = _raw_session_token(account)
+    second = _raw_session_token(account)
+    assert AuthToken.objects.filter(
+        userId=account, revokedAt__isnull=True
+    ).count() == 2
+
+    client = APIClient(
+        enforce_csrf_checks=True, HTTP_AUTHORIZATION=f"Bearer {first}"
+    )
+    response = client.post("/api/auth/logout-all", format="json")
+
+    assert response.status_code == 200
+    assert response.data["message"] == "Logged out on all devices."
+    assert AuthToken.objects.filter(
+        userId=account, revokedAt__isnull=True
+    ).count() == 0
+
+
+# --- password reset ---------------------------------------------------------
+
+
+def _reset_token_from_outbox() -> str:
+    match = re.search(r"token=([^\s]+)", mail.outbox[-1].body)
+    assert match is not None
+    return match.group(1)
+
+
+def test_password_reset_request_and_complete_revokes_sessions():
+    account = _verified_account()
+    _raw_session_token(account)
+    assert AuthToken.objects.filter(
+        userId=account, revokedAt__isnull=True
+    ).count() == 1
+
+    client = APIClient()
+    response = client.post(
+        "/api/auth/password-reset", {"email": account.email}, format="json"
+    )
+    assert response.status_code == 200
+    raw_token = _reset_token_from_outbox()
+
+    response = client.post(
+        "/api/auth/password-reset-complete",
+        {"token": raw_token, "newPassword": "n3w-s3cret-pw"},
+        format="json",
+    )
+    assert response.status_code == 200
+
+    assert AuthToken.objects.filter(
+        userId=account, revokedAt__isnull=True
+    ).count() == 0
+    account.refresh_from_db()
+    assert account.check_password("n3w-s3cret-pw")
+    assert not account.check_password("s3cret-pass")
+
+
+def test_password_reset_request_is_enum_safe_for_unknown_email():
+    response = APIClient().post(
+        "/api/auth/password-reset",
+        {"email": "ghost@example.com"},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert mail.outbox == []
+
+
+def test_password_reset_complete_invalid_token_returns_400():
+    _verified_account()
+
+    response = APIClient().post(
+        "/api/auth/password-reset-complete",
+        {"token": "not-a-real-token", "newPassword": "n3w-s3cret-pw"},
+        format="json",
+    )
+
+    assert response.status_code == 400

@@ -8,6 +8,8 @@ from core.auth.serializers import (
     AccountSerializer,
     ConfirmEmailSerializer,
     LoginSerializer,
+    PasswordResetCompleteSerializer,
+    PasswordResetRequestSerializer,
     RegistrationSerializer,
 )
 
@@ -126,7 +128,21 @@ class ConfirmEmailView(generics.GenericAPIView):
 
 
 class LogoutView(generics.GenericAPIView):
-    """Revoke the caller's active session token(s) and clear the cookie."""
+    """Revoke the caller's session on this device and clear the cookie."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from core.auth.services.session import logout_current_session
+
+        logout_current_session(request.user, request.auth)
+        response = Response({"message": "Logged out."}, status=status.HTTP_200_OK)
+        _clear_auth_cookie(response)
+        return response
+
+
+class LogoutAllView(generics.GenericAPIView):
+    """Revoke every active session for the caller and clear the cookie."""
 
     permission_classes = [IsAuthenticated]
 
@@ -134,9 +150,55 @@ class LogoutView(generics.GenericAPIView):
         from core.auth.services.session import logout_user
 
         logout_user(request.user)
-        response = Response({"message": "Logged out."}, status=status.HTTP_200_OK)
+        response = Response({"message": "Logged out on all devices."}, status=status.HTTP_200_OK)
         _clear_auth_cookie(response)
         return response
+
+
+class PasswordResetRequestView(generics.GenericAPIView):
+    """Email a password-reset link. Always reports success to avoid leaking which
+    emails hold accounts."""
+
+    serializer_class = PasswordResetRequestSerializer
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from core.auth.services.password_reset import request_password_reset
+
+        request_password_reset(serializer.validated_data["email"])
+        return Response(
+            {"message": "If that email exists, a reset link has been sent."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class PasswordResetCompleteView(generics.GenericAPIView):
+    """Set a new password from a reset token. Revokes all existing sessions."""
+
+    serializer_class = PasswordResetCompleteSerializer
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from core.auth.services.password_reset import complete_password_reset
+
+        try:
+            complete_password_reset(
+                serializer.validated_data["token"],
+                serializer.validated_data["newPassword"],
+            )
+        except ValueError:
+            return Response(
+                {"detail": "Invalid or expired reset token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            {"message": "Password reset. Please sign in again."},
+            status=status.HTTP_200_OK,
+        )
 
 
 class MeView(generics.RetrieveAPIView):

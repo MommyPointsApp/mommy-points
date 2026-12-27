@@ -31,15 +31,14 @@ def test_login_returns_account_and_token():
     assert AuthToken.objects.filter(userId=account, revokedAt__isnull=True).count() == 1
 
 
-def test_login_revokes_previous_active_token():
+def test_login_keeps_previous_active_token():
     account = _verified_account()
 
     _, first = login_user(account.email, "s3cret-pass")
     _, second = login_user(account.email, "s3cret-pass")
 
     active = AuthToken.objects.filter(userId=account, revokedAt__isnull=True)
-    assert active.count() == 1
-    assert active.first().userId == account
+    assert active.count() == 2
     assert first != second
 
 
@@ -101,6 +100,16 @@ def test_logout_is_safe_with_no_active_token():
     assert AuthToken.objects.filter(userId=account).count() == 0
 
 
+def test_logout_revokes_all_active_tokens():
+    account = _verified_account()
+
+    login_user(account.email, "s3cret-pass")
+    login_user(account.email, "s3cret-pass")
+    logout_user(account)
+
+    assert AuthToken.objects.filter(userId=account, revokedAt__isnull=True).count() == 0
+
+
 # --- concurrency ------------------------------------------------------------
 
 
@@ -127,6 +136,6 @@ def test_concurrent_logins_do_not_collide(transactional_db):
         thread.join()
 
     assert not errors, {k: repr(v) for k, v in errors.items()}
-    assert AuthToken.objects.filter(userId=account, revokedAt__isnull=True).count() == 1
+    assert AuthToken.objects.filter(userId=account, revokedAt__isnull=True).count() == 2
 
     Account.objects.filter(pk=account_pk).delete()

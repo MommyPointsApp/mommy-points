@@ -3,7 +3,6 @@
 import secrets
 from datetime import timedelta
 
-from django.db import transaction
 from django.utils import timezone
 
 from core.auth.tokens import hash_token
@@ -16,8 +15,8 @@ def login_user(email: str, password: str) -> tuple[Account, str]:
     """Authenticate an account and return (account, raw_token).
 
     Fails if credentials are wrong or the email is not yet confirmed. A new
-    session token is issued and any previously active token is revoked, so each
-    device holds a single valid token.
+    session token is issued; existing sessions on other devices are left intact,
+    so multiple devices can be logged in at once.
 
     The lookup filters on active accounts only and checks the password
     explicitly, so a soft-deleted account sharing an email can never be
@@ -46,14 +45,15 @@ def logout_user(account: Account) -> None:
     )
 
 
-@transaction.atomic
+def logout_current_session(account: Account, token: AuthToken) -> None:
+    """Revoke a single session token (device-only logout)."""
+
+    AuthToken.objects.filter(pk=token.pk, revokedAt__isnull=True).update(
+        revokedAt=timezone.now()
+    )
+
+
 def _issue_session_token(account: Account) -> str:
-    Account.objects.select_for_update().get(pk=account.pk)
-
-    AuthToken.objects.filter(
-        userId=account, revokedAt__isnull=True
-    ).update(revokedAt=timezone.now())
-
     raw = secrets.token_urlsafe(32)
     expires_at = timezone.now() + SESSION_TTL
     AuthToken.objects.create(

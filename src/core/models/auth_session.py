@@ -26,13 +26,6 @@ class AuthToken(models.Model):
     class Meta:
         verbose_name = "auth token"
         verbose_name_plural = "auth tokens"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["userId"],
-                condition=models.Q(revokedAt__isnull=True),
-                name="one_active_token_per_user",
-            ),
-        ]
 
     def __str__(self) -> str:
         return f"auth token for {self.userId}"

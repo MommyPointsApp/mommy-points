@@ -50,3 +50,16 @@ class LoginSerializer(serializers.Serializer):
 
 class ConfirmEmailSerializer(serializers.Serializer):
     token = serializers.CharField()
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class PasswordResetCompleteSerializer(serializers.Serializer):
+    token = serializers.CharField()
+    newPassword = serializers.CharField(write_only=True)
+
+    def validate_newPassword(self, value):
+        validate_password(value)
+        return value
