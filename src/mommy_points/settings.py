@@ -205,6 +205,19 @@ DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "no-reply@localhost")
 # (confirmation, password reset). The frontend reads the token from the URL.
 FRONTEND_BASE_URL = env("FRONTEND_BASE_URL", "http://localhost:5173")
 
+# CSRF origin trust. In development the SPA is served by Vite on a different
+# origin than the API, so the browser attaches that origin to cookie-
+# authenticated requests and it must be trusted; the frontend origin is used
+# here. An explicit, comma-separated list can be supplied via
+# CSRF_TRUSTED_ORIGINS (e.g. production). When neither DEBUG nor TESTING is set
+# and no explicit list is given, the list stays empty, matching production's
+# same-origin deployment.
+_env_trusted_origins = env("CSRF_TRUSTED_ORIGINS")
+if _env_trusted_origins:
+    CSRF_TRUSTED_ORIGINS = _env_trusted_origins.split(",")
+else:
+    CSRF_TRUSTED_ORIGINS = [FRONTEND_BASE_URL] if (DEBUG or TESTING) else []
+
 # auth.E003 expects USERNAME_FIELD to be field-level unique, but Account uses a
 # partial unique constraint on email (unique only while deletedAt IS NULL) so a
 # soft-deleted account's email can be reused. Silence the check accordingly.
