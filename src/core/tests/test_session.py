@@ -1,4 +1,5 @@
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 from core.auth.services.confirmation import confirm_email
@@ -128,6 +129,8 @@ def test_concurrent_logins_do_not_collide(transactional_db):
             login_user(account.email, "s3cret-pass")
         except BaseException as exc:  # noqa: BLE001
             errors[key] = exc
+        finally:
+            connection.close()
 
     threads = [threading.Thread(target=worker, args=(k,)) for k in ("a", "b")]
     for thread in threads:

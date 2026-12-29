@@ -41,19 +41,19 @@ async function request(path, body, { method = "GET", authenticated = false } = {
 }
 
 export function register(payload) {
-  return request("register", payload);
+  return request("register", payload, { method: "POST" });
 }
 
 export function login(payload) {
-  return request("login", payload);
+  return request("login", payload, { method: "POST" });
 }
 
 export function logout() {
-  return request("logout", {}, { authenticated: true });
+  return request("logout", {}, { method: "POST", authenticated: true });
 }
 
 export function confirmEmail(token) {
-  return request("confirm-email", { token });
+  return request("confirm-email", { token }, { method: "POST" });
 }
 
 export function fetchMe() {

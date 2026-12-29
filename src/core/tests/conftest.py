@@ -11,4 +11,6 @@ def clear_mail():
 
 @pytest.fixture(autouse=True)
 def use_locmem_email(settings):
-    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    settings.MAILERS = {
+        "default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}
+    }
